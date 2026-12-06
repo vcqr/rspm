@@ -13,8 +13,44 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
+  quality:
+    name: Quality
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - name: Install protobuf compiler
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y protobuf-compiler
+
+      - name: Cache Rust build
+        uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: quality
+
+      - name: Check formatting
+        run: cargo fmt --all -- --check
+
+      - name: Check workspace
+        run: cargo check --workspace --all-targets --all-features --locked
+
+      - name: Run Clippy
+        run: cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
+
+      - name: Run tests
+        run: cargo test --workspace --all-features --locked
+
   build:
     name: Build on ${{ matrix.os }} (${{ matrix.target }})
+    needs: quality
+    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
     runs-on: ${{ matrix.runner }}
     strategy:
       fail-fast: false
@@ -113,52 +149,62 @@ jobs:
           EOF
         shell: bash
 
-      - name: Cache cargo registry
-        uses: actions/cache@v4
+      - name: Cache Rust build
+        uses: Swatinem/rust-cache@v2
         with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-          key: ${{ runner.os }}-cargo-${{ matrix.target }}-${{ hashFiles('**/Cargo.lock') }}
-          restore-keys: |
-            ${{ runner.os }}-cargo-${{ matrix.target }}-
-            ${{ runner.os }}-cargo-
+          shared-key: ${{ matrix.target }}
 
       # 根据是否为 musl 自动切换构建工具
       - name: Build rspm-cli
-        run: ${{ matrix.is_musl && 'cargo-zigbuild' || 'cargo' }} build --release --target ${{ matrix.target }} -p rspm-cli
+        run: ${{ matrix.is_musl && 'cargo-zigbuild' || 'cargo' }} build --release --locked --target ${{ matrix.target }} -p rspm-cli
 
       - name: Build rspm-daemon
-        run: ${{ matrix.is_musl && 'cargo-zigbuild' || 'cargo' }} build --release --target ${{ matrix.target }} -p rspm-daemon --features embed-static
+        run: ${{ matrix.is_musl && 'cargo-zigbuild' || 'cargo' }} build --release --locked --target ${{ matrix.target }} -p rspm-daemon --features embed-static
 
       - name: Prepare artifacts (Unix)
         if: matrix.os != 'windows'
+        env:
+          REF_NAME: ${{ github.ref_name }}
+          REF_TYPE: ${{ github.ref_type }}
+          COMMIT_SHA: ${{ github.sha }}
         run: |
           mkdir -p release-artifacts
           TARGET_DIR="target/${{ matrix.target }}/release"
           cp "$TARGET_DIR/rspm" "release-artifacts/rspm"
           cp "$TARGET_DIR/rspmd" "release-artifacts/rspmd"
 
-          VERSION=${{ github.ref_name }}
-          if [ -z "$VERSION" ]; then
-            VERSION="latest"
+          if [ "$REF_TYPE" = "tag" ]; then
+            VERSION="$REF_NAME"
+          else
+            VERSION="dev-${COMMIT_SHA:0:7}"
           fi
+          VERSION=${VERSION//\//-}
+          VERSION=${VERSION//\\/-}
           # 自动追加 -musl 后缀
           ARCHIVE_NAME="rspm-${VERSION}-${{ matrix.os }}-${{ matrix.arch }}${{ matrix.is_musl && '-musl' || '' }}"
           cd release-artifacts
           tar -czf "../${ARCHIVE_NAME}.tar.gz" rspm rspmd
-          echo "ARCHIVE_NAME=${ARCHIVE_NAME}" >> $GITHUB_ENV
+          echo "ARCHIVE_NAME=${ARCHIVE_NAME}" >> "$GITHUB_ENV"
 
       - name: Prepare artifacts (Windows)
         if: matrix.os == 'windows'
         shell: pwsh
+        env:
+          REF_NAME: ${{ github.ref_name }}
+          REF_TYPE: ${{ github.ref_type }}
+          COMMIT_SHA: ${{ github.sha }}
         run: |
           New-Item -ItemType Directory -Force -Path release-artifacts
           $TARGET_DIR = "target\${{ matrix.target }}\release"
           Copy-Item "$TARGET_DIR\rspm.exe" "release-artifacts\rspm.exe"
           Copy-Item "$TARGET_DIR\rspmd.exe" "release-artifacts\rspmd.exe"
 
-          $VERSION = if ("${{ github.ref_name }}") { "${{ github.ref_name }}" } else { "latest" }
+          if ($env:REF_TYPE -eq "tag") {
+            $VERSION = $env:REF_NAME
+          } else {
+            $VERSION = "dev-$($env:COMMIT_SHA.Substring(0, 7))"
+          }
+          $VERSION = $VERSION -replace '[\\/]', '-'
           $ARCHIVE_NAME = "rspm-$VERSION-${{ matrix.os }}-${{ matrix.arch }}"
           Set-Location release-artifacts
           Compress-Archive -Path rspm.exe,rspmd.exe -DestinationPath "..\$ARCHIVE_NAME.zip"
@@ -200,14 +246,14 @@ jobs:
             ## RSPM ${{ github.ref_name }}
 
             ### 下载说明
-            - **Linux x86_64 (glibc)**: `rspm-${{ github.ref_name }}-linux-x86_64.tar.gz`
-            - **Linux ARM64 (glibc)**: `rspm-${{ github.ref_name }}-linux-aarch64.tar.gz`
-            - **Linux x86_64 (musl)**: `rspm-${{ github.ref_name }}-linux-x86_64-musl.tar.gz`
-            - **Linux ARM64 (musl)**: `rspm-${{ github.ref_name }}-linux-aarch64-musl.tar.gz`
-            - **macOS ARM64 (Apple Silicon)**: `rspm-${{ github.ref_name }}-macos-aarch64.tar.gz`
-            - **macOS x86_64 (Intel)**: `rspm-${{ github.ref_name }}-macos-x86_64.tar.gz`
-            - **Windows x86_64**: `rspm-${{ github.ref_name }}-windows-x86_64.zip`
-            - **Windows ARM64**: `rspm-${{ github.ref_name }}-windows-aarch64.zip`
+            - **Linux x86_64 (glibc)**: `rspm-*-linux-x86_64.tar.gz`
+            - **Linux ARM64 (glibc)**: `rspm-*-linux-aarch64.tar.gz`
+            - **Linux x86_64 (musl)**: `rspm-*-linux-x86_64-musl.tar.gz`
+            - **Linux ARM64 (musl)**: `rspm-*-linux-aarch64-musl.tar.gz`
+            - **macOS ARM64 (Apple Silicon)**: `rspm-*-macos-aarch64.tar.gz`
+            - **macOS x86_64 (Intel)**: `rspm-*-macos-x86_64.tar.gz`
+            - **Windows x86_64**: `rspm-*-windows-x86_64.zip`
+            - **Windows ARM64**: `rspm-*-windows-aarch64.zip`
 
             ### 选型建议
             - 选择 `glibc` 版本：适用于 Ubuntu/Debian/CentOS/Fedora 等主流发行版

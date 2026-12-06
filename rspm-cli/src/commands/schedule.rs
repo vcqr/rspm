@@ -8,6 +8,7 @@ use rspm_common::{
 use crate::client::create_client;
 
 /// Create a new schedule
+#[allow(clippy::too_many_arguments)] // 参数与 Clap Create 变体一一对应。
 pub async fn create(
     name: String,
     process: Option<String>,
@@ -488,7 +489,7 @@ pub async fn history(id: &str, limit: u32) -> Result<()> {
     );
 
     let mut table = Table::new();
-    table.set_header(&vec![
+    table.set_header(&[
         "ID".to_string(),
         "Started At".to_string(),
         "Duration".to_string(),
@@ -528,7 +529,7 @@ pub async fn history(id: &str, limit: u32) -> Result<()> {
             })
             .unwrap_or_else(|| "-".to_string());
 
-        table.add_row(&vec![
+        table.add_row(&[
             exec.id[..8].to_string(),
             exec.started_at.format("%Y-%m-%d %H:%M:%S").to_string(),
             duration,

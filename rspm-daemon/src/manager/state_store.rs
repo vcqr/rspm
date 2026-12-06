@@ -780,6 +780,42 @@ impl StateStore {
         Ok(())
     }
 
+    /// Mark an existing schedule execution as finished
+    pub async fn finish_execution(&self, execution: &rspm_common::ScheduleExecution) -> Result<()> {
+        let ended_at_str = execution.ended_at.map(|dt| dt.to_rfc3339());
+        let status = match execution.status {
+            rspm_common::ExecutionStatus::Running => "running",
+            rspm_common::ExecutionStatus::Success => "success",
+            rspm_common::ExecutionStatus::Failed => "failed",
+            rspm_common::ExecutionStatus::Timeout => "timeout",
+        };
+
+        let result = sqlx::query(
+            r#"
+            UPDATE schedule_executions
+            SET ended_at = ?2, status = ?3, output = ?4, error = ?5
+            WHERE id = ?1
+            "#,
+        )
+        .bind(&execution.id)
+        .bind(&ended_at_str)
+        .bind(status)
+        .bind(&execution.output)
+        .bind(&execution.error)
+        .execute(&self.pool)
+        .await
+        .map_err(|e| RspmError::DatabaseError(format!("Failed to finish execution: {}", e)))?;
+
+        if result.rows_affected() == 0 {
+            return Err(RspmError::DatabaseError(format!(
+                "Execution record not found: {}",
+                execution.id
+            )));
+        }
+
+        Ok(())
+    }
+
     /// Get execution history for a schedule
     pub async fn get_executions(
         &self,
@@ -1284,5 +1320,103 @@ mod tests {
 
         // Cleanup
         let _ = tokio::fs::remove_file(&db_path).await;
+    }
+
+    #[tokio::test]
+    async fn test_finish_execution_updates_existing_record() {
+        use rspm_common::{
+            ExecutionStatus, ScheduleAction, ScheduleConfig, ScheduleExecution, ScheduleStatus,
+            ScheduleType,
+        };
+
+        let temp_dir = tempfile::tempdir().unwrap();
+        let store = StateStore::new(&temp_dir.path().join("test.db"))
+            .await
+            .unwrap();
+        let now = chrono::Utc::now();
+        let schedule = ScheduleInfo {
+            id: "schedule-1".to_string(),
+            config: ScheduleConfig {
+                id: Some("schedule-1".to_string()),
+                name: "test-schedule".to_string(),
+                process_name: None,
+                schedule: ScheduleType::Interval(60),
+                action: ScheduleAction::Start,
+                enabled: true,
+                timezone: "UTC".to_string(),
+                max_runs: 0,
+                description: None,
+            },
+            status: ScheduleStatus::Active,
+            created_at: now,
+            updated_at: now,
+            last_run: None,
+            next_run: None,
+            run_count: 0,
+            success_count: 0,
+            fail_count: 0,
+        };
+        store.save_schedule(&schedule).await.unwrap();
+
+        for (id, final_status) in [
+            ("exec-success", ExecutionStatus::Success),
+            ("exec-failed", ExecutionStatus::Failed),
+        ] {
+            let running = ScheduleExecution {
+                id: id.to_string(),
+                schedule_id: schedule.id.clone(),
+                started_at: now,
+                ended_at: None,
+                status: ExecutionStatus::Running,
+                output: None,
+                error: None,
+            };
+            store.record_execution(&running).await.unwrap();
+
+            let (output, error) = match final_status {
+                ExecutionStatus::Success => (Some("completed".to_string()), None),
+                _ => (None, Some("failed".to_string())),
+            };
+            let finished = ScheduleExecution {
+                ended_at: Some(now + chrono::Duration::seconds(1)),
+                status: final_status,
+                output,
+                error,
+                ..running
+            };
+            store.finish_execution(&finished).await.unwrap();
+        }
+
+        let executions = store.get_executions(&schedule.id, 10).await.unwrap();
+        assert_eq!(executions.len(), 2);
+
+        let success = executions
+            .iter()
+            .find(|execution| execution.id == "exec-success")
+            .unwrap();
+        assert_eq!(success.status, ExecutionStatus::Success);
+        assert!(success.ended_at.is_some());
+        assert_eq!(success.output.as_deref(), Some("completed"));
+        assert!(success.error.is_none());
+
+        let failed = executions
+            .iter()
+            .find(|execution| execution.id == "exec-failed")
+            .unwrap();
+        assert_eq!(failed.status, ExecutionStatus::Failed);
+        assert!(failed.ended_at.is_some());
+        assert!(failed.output.is_none());
+        assert_eq!(failed.error.as_deref(), Some("failed"));
+
+        let missing = ScheduleExecution {
+            id: "missing".to_string(),
+            schedule_id: schedule.id.clone(),
+            started_at: now,
+            ended_at: Some(now),
+            status: ExecutionStatus::Success,
+            output: None,
+            error: None,
+        };
+        assert!(store.finish_execution(&missing).await.is_err());
     }
 }

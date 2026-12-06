@@ -200,7 +200,7 @@ impl ProcessManager {
         // For multi-instance, we allow multiple processes with the same name
         if instances == 1 {
             let processes = self.processes.read().await;
-            for (_, proc) in processes.iter() {
+            for proc in processes.values() {
                 if proc.config.name == config.name && proc.info.is_running() {
                     return Err(RspmError::ProcessAlreadyExists(config.name.clone()));
                 }
@@ -363,7 +363,7 @@ impl ProcessManager {
         let mut processes = self.processes.write().await;
         let mut count = 0;
 
-        for (_, proc) in processes.iter_mut() {
+        for proc in processes.values_mut() {
             if proc.info.is_running() {
                 // Check if this is a static server
                 if proc.config.server_type == ServerType::StaticServer {
@@ -649,7 +649,7 @@ impl ProcessManager {
         let mut processes = self.processes.write().await;
         let mut result = Vec::new();
 
-        for (_, proc) in processes.iter_mut() {
+        for proc in processes.values_mut() {
             // Update uptime and check if alive
             // For static servers, also check if static_server_id is set
             let is_static_running = proc.static_server_id.is_some();
@@ -1054,7 +1054,7 @@ impl ProcessManager {
                 let stderr_entries = writer.read_stderr_history(lines)?;
                 entries.extend(stderr_entries);
                 // Sort by timestamp
-                entries.sort_by(|a, b| a.timestamp.cmp(&b.timestamp));
+                entries.sort_by_key(|entry| entry.timestamp);
             }
             Ok(entries)
         } else {

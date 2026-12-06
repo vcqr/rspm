@@ -57,7 +57,7 @@ impl StaticServerManager {
 
         // Check if port is already in use
         let servers = self.servers.read().await;
-        for (_, server) in servers.iter() {
+        for server in servers.values() {
             if server.info.port == port && server.info.running {
                 return Err(anyhow::anyhow!("Port {} is already in use", port));
             }

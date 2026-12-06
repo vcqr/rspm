@@ -543,7 +543,7 @@ colored = "3"                                    # 彩色输出
 
 ### 7.1 前置要求
 
-- Rust 1.70+ (edition 2024)
+- Rust 1.85+ (edition 2024)
 - protoc (Protocol Buffers 编译器)
 
 ### 7.2 构建命令

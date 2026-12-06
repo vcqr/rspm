@@ -68,7 +68,8 @@ fn daemonize_early() {
                     use std::os::unix::io::AsRawFd;
                     let devnull = std::fs::OpenOptions::new()
                         .write(true)
-                        .open("/dev/null").ok();
+                        .open("/dev/null")
+                        .ok();
 
                     if let Some(fd) = devnull {
                         unsafe {
@@ -188,7 +189,7 @@ async fn run() -> Result<()> {
     let process_manager_web = Arc::clone(&process_manager);
 
     // Start gRPC server
-    let server = RpcServer::new(process_manager);
+    let server = RpcServer::new(process_manager, &config);
 
     // Get shutdown receiver for web server
     let web_shutdown_rx = server.shutdown_receiver();

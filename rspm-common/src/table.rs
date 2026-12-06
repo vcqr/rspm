@@ -1,5 +1,5 @@
 use colored::Colorize;
-use std::{collections::HashMap, usize};
+use std::collections::HashMap;
 
 use colored::CustomColor;
 
@@ -103,7 +103,7 @@ impl Table {
     }
 
     // 设置表头
-    pub fn set_header(&mut self, v: &Vec<String>) {
+    pub fn set_header(&mut self, v: &[String]) {
         self.cell_width = Vec::new();
         for item in v {
             let width = str_width(item);
@@ -113,7 +113,7 @@ impl Table {
     }
 
     // 添加数据行
-    pub fn add_row(&mut self, row: &Vec<String>) {
+    pub fn add_row(&mut self, row: &[String]) {
         for (index, value) in row.iter().enumerate() {
             let width = str_width(value);
             if self.cell_width.len() <= index {
@@ -131,7 +131,7 @@ impl Table {
     }
 
     // 设置数据
-    pub fn set_rows(&mut self, rows: &Vec<Vec<String>>) {
+    pub fn set_rows(&mut self, rows: &[Vec<String>]) {
         for row in rows {
             for (index, value) in row.iter().enumerate() {
                 let width = str_width(value);

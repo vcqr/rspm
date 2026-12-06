@@ -168,55 +168,57 @@ async fn read_process_logs(
     process_id: &str,
     processes: Arc<RwLock<HashMap<String, ManagedProcess>>>,
 ) -> String {
-    let procs = processes.read().await;
+    let log_writer = {
+        let procs = processes.read().await;
+        match procs.get(process_id) {
+            Some(proc) => proc.log_writer.clone(),
+            None => return "(Process not found)".to_string(),
+        }
+    };
 
-    if let Some(proc) = procs.get(process_id) {
-        if let Some(ref log_writer) = proc.log_writer {
-            let mut output = String::new();
+    if let Some(log_writer) = log_writer {
+        let mut output = String::new();
 
-            // 读取最近的 stdout 日志（最后10行）
-            match log_writer.read_stdout_history(10) {
-                Ok(entries) if !entries.is_empty() => {
-                    output.push_str("Recent stdout:\n");
-                    for entry in entries {
-                        output.push_str(&format!(
-                            "  [{}] {}\n",
-                            entry.timestamp.format("%H:%M:%S"),
-                            entry.message
-                        ));
-                    }
+        // 读取最近的 stdout 日志（最后10行）
+        match log_writer.read_stdout_history(10) {
+            Ok(entries) if !entries.is_empty() => {
+                output.push_str("Recent stdout:\n");
+                for entry in entries {
+                    output.push_str(&format!(
+                        "  [{}] {}\n",
+                        entry.timestamp.format("%H:%M:%S"),
+                        entry.message
+                    ));
                 }
-                _ => {}
             }
+            _ => {}
+        }
 
-            // 读取最近的 stderr 日志（最后10行）
-            match log_writer.read_stderr_history(10) {
-                Ok(entries) if !entries.is_empty() => {
-                    if !output.is_empty() {
-                        output.push('\n');
-                    }
-                    output.push_str("Recent stderr:\n");
-                    for entry in entries {
-                        output.push_str(&format!(
-                            "  [{}] {}\n",
-                            entry.timestamp.format("%H:%M:%S"),
-                            entry.message
-                        ));
-                    }
+        // 读取最近的 stderr 日志（最后10行）
+        match log_writer.read_stderr_history(10) {
+            Ok(entries) if !entries.is_empty() => {
+                if !output.is_empty() {
+                    output.push('\n');
                 }
-                _ => {}
+                output.push_str("Recent stderr:\n");
+                for entry in entries {
+                    output.push_str(&format!(
+                        "  [{}] {}\n",
+                        entry.timestamp.format("%H:%M:%S"),
+                        entry.message
+                    ));
+                }
             }
+            _ => {}
+        }
 
-            if output.is_empty() {
-                "(No recent log output)".to_string()
-            } else {
-                output
-            }
+        if output.is_empty() {
+            "(No recent log output)".to_string()
         } else {
-            "(Log writer not available)".to_string()
+            output
         }
     } else {
-        "(Process not found)".to_string()
+        "(Log writer not available)".to_string()
     }
 }
 
@@ -274,7 +276,7 @@ async fn execute_job_internal(
         error: error.clone(),
     };
 
-    if let Err(e) = state_store.record_execution(&execution).await {
+    if let Err(e) = state_store.finish_execution(&execution).await {
         error!("Failed to record execution end: {}", e);
     }
 
@@ -410,15 +412,17 @@ async fn execute_action(
                     .ok_or_else(|| anyhow::anyhow!("Process not found: {}", process_name))?
             };
 
-            // 获取进程的可变引用并启动
-            let mut procs = processes.write().await;
-            let proc = procs
-                .get_mut(&process_id)
-                .ok_or_else(|| anyhow::anyhow!("Process not found: {}", process_name))?;
+            // 只在启动操作期间持有写锁，读取日志前释放
+            {
+                let mut procs = processes.write().await;
+                let proc = procs
+                    .get_mut(&process_id)
+                    .ok_or_else(|| anyhow::anyhow!("Process not found: {}", process_name))?;
 
-            proc.start(None)
-                .await
-                .map_err(|e| anyhow::anyhow!("Failed to start process: {}", e))?;
+                proc.start(None)
+                    .await
+                    .map_err(|e| anyhow::anyhow!("Failed to start process: {}", e))?;
+            }
 
             // 等待日志写入
             tokio::time::sleep(tokio::time::Duration::from_millis(100)).await;
@@ -534,5 +538,63 @@ async fn execute_action(
                 ))
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rspm_common::{ProcessConfig, ScheduleAction, ScheduleConfig, ScheduleStatus};
+
+    #[tokio::test]
+    async fn test_start_action_releases_process_lock_before_reading_logs() {
+        let process_id = "process-1";
+        let process_name = "scheduled-process";
+        let config = ProcessConfig {
+            name: process_name.to_string(),
+            command: "echo scheduler-test".to_string(),
+            ..Default::default()
+        };
+        let mut managed_process = ManagedProcess::new(None, config, 0);
+        managed_process.info.id = process_id.to_string();
+        let processes = Arc::new(RwLock::new(HashMap::from([(
+            process_id.to_string(),
+            managed_process,
+        )])));
+        let now = Utc::now();
+        let info = ScheduleInfo {
+            id: "schedule-1".to_string(),
+            config: ScheduleConfig {
+                id: Some("schedule-1".to_string()),
+                name: "test-schedule".to_string(),
+                process_name: Some(process_name.to_string()),
+                schedule: ScheduleType::Interval(60),
+                action: ScheduleAction::Start,
+                enabled: true,
+                timezone: "UTC".to_string(),
+                max_runs: 0,
+                description: None,
+            },
+            status: ScheduleStatus::Active,
+            created_at: now,
+            updated_at: now,
+            last_run: None,
+            next_run: None,
+            run_count: 0,
+            success_count: 0,
+            fail_count: 0,
+        };
+
+        let result = tokio::time::timeout(
+            std::time::Duration::from_secs(2),
+            execute_action(&info, processes.clone()),
+        )
+        .await
+        .expect("start action deadlocked while reading logs");
+        assert!(result.is_ok());
+
+        let _ = tokio::time::timeout(std::time::Duration::from_millis(100), processes.read())
+            .await
+            .expect("process lock remained held after start action");
     }
 }

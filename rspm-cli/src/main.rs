@@ -231,6 +231,8 @@ enum Commands {
     UninstallService,
 }
 
+// Clap 的 Create 变体直接映射完整命令参数，仅在 CLI 启动时解析一次。
+#[allow(clippy::large_enum_variant)]
 #[derive(Debug, Subcommand)]
 enum ScheduleCommands {
     /// Create a new schedule

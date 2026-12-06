@@ -4,9 +4,9 @@ use std::collections::HashMap;
 
 #[cfg(unix)]
 use http::Uri;
+use tonic::metadata::{MetadataKey, MetadataValue};
 #[cfg(unix)]
 use tonic::transport::Endpoint;
-use tonic::metadata::{MetadataKey, MetadataValue};
 
 /// gRPC client for communicating with the daemon
 pub struct GrpcClient {
