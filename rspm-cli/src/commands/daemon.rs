@@ -1,5 +1,7 @@
 use crate::client::create_client;
 use rspm_common::{DaemonConfig, Result, get_socket_path};
+#[cfg(windows)]
+use std::os::windows::process::CommandExt;
 use std::path::PathBuf;
 
 pub async fn start_daemon(config_path: Option<PathBuf>) -> Result<()> {
@@ -52,6 +54,9 @@ pub async fn start_daemon(config_path: Option<PathBuf>) -> Result<()> {
         use std::os::unix::process::CommandExt;
         cmd.process_group(0);
     }
+
+    #[cfg(windows)]
+    cmd.creation_flags(rspm_common::CREATE_NO_WINDOW);
 
     // Pass config file path via environment variable
     cmd.env("RSPM_CONFIG_FILE", &config_file)

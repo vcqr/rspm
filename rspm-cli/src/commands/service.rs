@@ -1,4 +1,6 @@
 use rspm_common::Result;
+#[cfg(windows)]
+use std::os::windows::process::CommandExt;
 
 #[cfg(target_os = "windows")]
 pub async fn install_service(output: bool) -> Result<()> {
@@ -84,6 +86,7 @@ endlocal
     if output {
         // Output script to stdout - use PowerShell to ensure correct encoding
         let output = std::process::Command::new("powershell")
+            .creation_flags(rspm_common::CREATE_NO_WINDOW)
             .args([
                 "-Command",
                 &format!(
@@ -111,12 +114,14 @@ endlocal
             temp_path.display()
         );
         let _ = std::process::Command::new("powershell")
+            .creation_flags(rspm_common::CREATE_NO_WINDOW)
             .args(["-Command", &ps_script])
             .output();
 
         println!("Installing RSPM daemon as Windows service...");
 
         let output = std::process::Command::new("cmd")
+            .creation_flags(rspm_common::CREATE_NO_WINDOW)
             .args(["/C", &temp_path.display().to_string()])
             .output()?;
 
@@ -146,11 +151,13 @@ pub async fn uninstall_service() -> Result<()> {
 
     // Stop the service first
     let _ = std::process::Command::new("sc")
+        .creation_flags(rspm_common::CREATE_NO_WINDOW)
         .args(["stop", "rspmd"])
         .output();
 
     // Delete the service
     let output = std::process::Command::new("sc")
+        .creation_flags(rspm_common::CREATE_NO_WINDOW)
         .args(["delete", "rspmd"])
         .output()?;
 

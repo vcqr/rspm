@@ -27,7 +27,7 @@ fn main() {
     // Continue with async main
     let rt = tokio::runtime::Runtime::new().unwrap();
     rt.block_on(async {
-        if let Err(e) = run().await {
+        if let Err(e) = run(args.daemon).await {
             eprintln!("Error: {}", e);
             std::process::exit(1);
         }
@@ -99,7 +99,11 @@ fn daemonize_early() {
 #[cfg(windows)]
 fn daemonize_early() {
     use std::io::Write;
-    use windows::Win32::System::Console::{AllocConsole, FreeConsole};
+    use std::os::windows::io::IntoRawHandle;
+    use windows::Win32::Foundation::HANDLE;
+    use windows::Win32::System::Console::{
+        FreeConsole, STD_ERROR_HANDLE, STD_INPUT_HANDLE, STD_OUTPUT_HANDLE, SetStdHandle,
+    };
 
     // Save PID before daemonizing
     let home_dir = dirs::home_dir().unwrap_or_else(|| PathBuf::from("C:\\Users\\Administrator"));
@@ -109,20 +113,28 @@ fn daemonize_early() {
         let _ = write!(f, "{}", std::process::id());
     }
 
-    // On Windows, use nohup-like approach
-    // Detach from console and run in background
+    // Detach from the existing console without allocating a new window.
     unsafe {
-        // Free console to detach from terminal
         let _ = FreeConsole();
-
-        // Re-attach to new console if needed (optional)
-        let _ = AllocConsole();
     }
 
-    println!("Daemon started");
+    // Keep subsequent logging and error output away from the detached console.
+    if let Ok(null) = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open("NUL")
+    {
+        // Transfer ownership so the process-wide standard handles remain open.
+        let handle = HANDLE(null.into_raw_handle());
+        unsafe {
+            let _ = SetStdHandle(STD_INPUT_HANDLE, handle);
+            let _ = SetStdHandle(STD_OUTPUT_HANDLE, handle);
+            let _ = SetStdHandle(STD_ERROR_HANDLE, handle);
+        }
+    }
 }
 
-async fn run() -> Result<()> {
+async fn run(daemon_mode: bool) -> Result<()> {
     // Determine directories first (before any output)
     let home_dir = dirs::home_dir().unwrap_or_else(|| PathBuf::from("C:\\Users\\Administrator"));
 
@@ -146,8 +158,10 @@ async fn run() -> Result<()> {
     let grpc_addr = format!("{}:{}", config.host, config.port);
     let web_port = config.get_web_port();
 
-    // Print banner
-    print_banner();
+    // A detached daemon has no console to display the banner on.
+    if !daemon_mode {
+        print_banner();
+    }
 
     // Initialize logging after directory setup
     tracing_subscriber::fmt()

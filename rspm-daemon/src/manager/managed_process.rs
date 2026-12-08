@@ -2,6 +2,8 @@ use chrono::Utc;
 use rspm_common::utils::generate_process_id;
 use rspm_common::{ProcessConfig, ProcessInfo, ProcessState, ProcessStats, Result, RspmError};
 use rspm_common::{RestartPolicy, STABLE_RUN_THRESHOLD_MS};
+#[cfg(windows)]
+use std::os::windows::process::CommandExt;
 use std::process::Stdio;
 use std::sync::Arc;
 use std::time::Instant;
@@ -53,6 +55,7 @@ impl ManagedProcess {
         {
             // On Windows, wrap command in cmd.exe /c to support .cmd/.bat scripts like npm
             let mut cmd = Command::new("cmd");
+            cmd.creation_flags(rspm_common::CREATE_NO_WINDOW);
             cmd.arg("/C");
 
             // Build command string: command + args
@@ -197,6 +200,7 @@ impl ManagedProcess {
                     // This is more reliable than tokio's kill() for npm/node processes
                     if let Some(pid) = pid {
                         let kill_result = std::process::Command::new("taskkill")
+                            .creation_flags(rspm_common::CREATE_NO_WINDOW)
                             .args(["/F", "/T", "/PID"])
                             .arg(pid.to_string())
                             .output();
@@ -259,6 +263,7 @@ impl ManagedProcess {
                     {
                         if let Some(pid) = pid {
                             let _ = std::process::Command::new("taskkill")
+                                .creation_flags(rspm_common::CREATE_NO_WINDOW)
                                 .args(["/F", "/T", "/PID"])
                                 .arg(pid.to_string())
                                 .output();

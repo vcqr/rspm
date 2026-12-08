@@ -6,6 +6,8 @@ use rspm_common::{DaemonConfig, Result, print_banner};
 
 #[cfg(unix)]
 use rspm_common::get_socket_path;
+#[cfg(windows)]
+use std::os::windows::process::CommandExt;
 
 /// Get the gRPC address for connecting to daemon
 /// Uses config file to determine connection method:
@@ -86,6 +88,9 @@ async fn start_daemon_process() -> Result<()> {
         use std::os::unix::process::CommandExt;
         cmd.process_group(0);
     }
+
+    #[cfg(windows)]
+    cmd.creation_flags(rspm_common::CREATE_NO_WINDOW);
 
     // Pass config file path via environment variable
     cmd.env("RSPM_CONFIG_FILE", &config_file)

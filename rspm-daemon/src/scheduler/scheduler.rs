@@ -511,10 +511,11 @@ async fn execute_action(
         }
         ScheduleAction::Execute { command, args } => {
             // 执行自定义命令
-            let output = tokio::process::Command::new(command)
-                .args(args)
-                .output()
-                .await?;
+            let mut cmd = tokio::process::Command::new(command);
+            #[cfg(windows)]
+            cmd.creation_flags(rspm_common::CREATE_NO_WINDOW);
+
+            let output = cmd.args(args).output().await?;
 
             let stdout = String::from_utf8_lossy(&output.stdout);
             let stderr = String::from_utf8_lossy(&output.stderr);

@@ -103,6 +103,10 @@ pub const DEFAULT_LOG_FLUSH_INTERVAL_MS: u64 = 100;
 /// Minimum time before a process is considered "stable" (no immediate restart)
 pub const STABLE_RUN_THRESHOLD_MS: u64 = 60_000; // 1 minute
 
+/// Prevent Windows from creating a console window for a child process.
+#[cfg(windows)]
+pub const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
 /// Print the RSPM banner with version
 pub fn print_banner() {
     println!(
